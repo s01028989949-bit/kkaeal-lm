@@ -587,18 +587,23 @@ function handleCall(text, out, bubble, fromVoice) {
   const mic = $("mic");
   if (!SR) { mic.title = "이 브라우저는 음성 인식을 지원하지 않아요 (크롬을 써 주세요)"; mic.style.opacity = 0.4; mic.onclick = () => alertMsg(); return; }
   function alertMsg() { addMsg("bot", "이 브라우저는 음성 인식을 지원하지 않아요. 크롬에서 열거나, 키보드의 🎤로 입력해 주세요."); }
-  let rec = null;
+  let rec = null, lastErr = "";
   mic.onclick = () => {
     if (rec) { rec.stop(); return; }
     rec = new SR(); rec.lang = "ko-KR"; rec.interimResults = true; rec.maxAlternatives = 1;
-    let final = "";
+    let final = "", got = false;
+    // 8초 동안 아무것도 못 들으면 멈춘다 (휴대폰 음성 인식 엔진이 응답하지 않는 경우)
+    const guard = setTimeout(() => { if (!got && rec) rec.stop(); }, 8000);
     mic.classList.add("on"); $("q").placeholder = "듣고 있어요… 말해 주세요";
-    rec.onresult = (e) => { let t = ""; for (const r of e.results) t += r[0].transcript; $("q").value = t; if (e.results[e.results.length - 1].isFinal) final = t; };
-    rec.onerror = (e) => { if (e.error === "not-allowed") addMsg("bot", "마이크 권한이 꺼져 있어요. 주소창 왼쪽 자물쇠 → 권한에서 마이크를 허용해 주세요."); };
+    rec.onresult = (e) => { got = true; let t = ""; for (const r of e.results) t += r[0].transcript; $("q").value = t; if (e.results[e.results.length - 1].isFinal) final = t; };
+    rec.onerror = (e) => { lastErr = e.error; if (e.error === "not-allowed") addMsg("bot", "마이크 권한이 꺼져 있어요. 주소창 왼쪽 자물쇠 → 권한에서 마이크를 허용해 주세요."); };
     rec.onend = () => {
       mic.classList.remove("on"); $("q").placeholder = "🎤 누르고 말하거나 입력"; rec = null;
+      clearTimeout(guard);
       const t = (final || $("q").value).trim();
       if (t) ask(t, true);
+      else if (lastErr !== "not-allowed") addMsg("bot", "목소리를 받지 못했어요" + (lastErr ? ` (${lastErr})` : "") + ". 입력창을 누르고 키보드의 🎤로 말한 뒤 '보내기'를 눌러도 똑같이 동작해요.");
+      lastErr = "";
     };
     rec.start();
   };
