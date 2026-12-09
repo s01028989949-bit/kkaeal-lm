@@ -76,6 +76,7 @@
     <input type="text" id="owner" value="우현">
     <div class="row">
       <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="voice" checked> 소리로 대답하기</label>
+      <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="auto"> 자동 대기 (상대 목소리가 들리면 알아서 응대 시작)</label>
     </div>
   </div>
   <div class="card">
@@ -415,7 +416,29 @@ function listen() {
 }
 function stopListen() { if (rec) { const r = rec; rec = null; r.onend = null; try { r.abort(); } catch (e) {} } }
 
+// 자동 대기: 통화가 아닐 때도 계속 듣다가, 말소리가 들리면 응대를 시작한다
+let waitRec = null;
+function waitLoop() {
+  if (active || !$("auto").checked || !SR || waitRec) return;
+  setState("idle"); $("stxt").textContent = "자동 대기 중… (상대 목소리를 기다려요)";
+  waitRec = new SR(); waitRec.lang = "ko-KR"; waitRec.interimResults = false; waitRec.continuous = false; waitRec.maxAlternatives = 2;
+  let got = "";
+  waitRec.onresult = (e) => { got = e.results[e.results.length - 1][0].transcript.trim(); };
+  waitRec.onend = async () => {
+    waitRec = null;
+    if (active || !$("auto").checked) return;
+    if (!got) return setTimeout(waitLoop, 200);
+    await startCall();
+    // 첫마디가 인사가 아니면(바로 용건을 말했으면) 그 말에도 대답한다
+    if (rank(got)[0][0] !== "인사" && active) reply(got, true);
+  };
+  try { waitRec.start(); } catch (e) { waitRec = null; setTimeout(waitLoop, 800); }
+}
+function stopWait() { if (waitRec) { const r = waitRec; waitRec = null; r.onend = null; try { r.abort(); } catch (e) {} } }
+$("auto").addEventListener("change", () => { if ($("auto").checked) waitLoop(); else { stopWait(); if (!active) setState("idle"); } });
+
 async function startCall() {
+  stopWait();
   active = true; log = []; silent = 0; t0 = Date.now();
   $("go").textContent = "⏹ 통화 끝내기"; $("go").classList.add("on");
   $("log").innerHTML = ""; $("sum").innerHTML = '<span class="empty">통화 중…</span>';
@@ -437,6 +460,7 @@ function endCall() {
   active = false; stopListen(); clearInterval(tick); setState("idle");
   $("go").textContent = "📞 전화 받기"; $("go").classList.remove("on");
   renderSummary();
+  setTimeout(waitLoop, 3000);   // 자동 대기가 켜져 있으면 다음 전화를 기다린다
 }
 
 function summaryText() {
