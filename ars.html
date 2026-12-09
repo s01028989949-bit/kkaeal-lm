@@ -62,7 +62,7 @@
     <div id="status"><span class="dot" id="dot"></span><span id="stxt">대기 중</span></div>
     <div id="timer">00:00</div>
   </div>
-  <div id="log"><p class="hint" id="hint">전화가 오면 휴대폰에서 받고 <b>스피커폰</b>으로 바꾼 뒤<br>노트북 옆에 두고 <b>📞 전화 받기</b>를 누르세요.<br>깨알LM이 먼저 인사하고, 상대의 말을 듣고 대답해요.</p></div>
+  <div id="log"><p class="hint" id="hint"><b>자동 대기</b>를 켜 두면, 전화를 받은 상대가 “여보세요”라고 할 때<br>깨알LM이 알아서 인사하고 응대를 시작해요.<br>직접 시작하려면 <b>📞 전화 받기</b>를 누르세요.</p></div>
   <form id="f">
     <input type="text" id="q" autocomplete="off" placeholder="연습: 상대가 할 말을 글자로 입력 (예: 급한 일이야)">
     <button class="ghost" type="submit">보내기</button>
@@ -77,7 +77,7 @@
     <div class="row">
       <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="voice" checked> 소리로 대답하기</label>
       <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="auto"> 자동 대기 (노트북으로 전화를 받으면 알아서 응대 시작)</label>
-      <div id="watch" style="font-size:13px;color:var(--soft);margin-top:6px">통화 감지기: 확인 중…</div>
+      <div id="watch" style="font-size:13px;color:var(--soft);margin-top:6px">자동 대기 방식 확인 중…</div>
     </div>
   </div>
   <div class="card">
@@ -88,10 +88,9 @@
   <div class="card">
     <h2>쓰는 법</h2>
     <ol>
-      <li>크롬으로 열고 마이크 허용</li>
-      <li>전화가 오면 받고 스피커폰</li>
-      <li>휴대폰을 노트북 스피커·마이크 옆에</li>
-      <li>📞 전화 받기 → 깨알LM이 응대</li>
+      <li>크롬으로 열고 마이크 허용, '자동 대기' 체크</li>
+      <li>'휴대폰과 연결'로 통화가 노트북에 오게 하고, 휴대폰 '자동으로 받기' 켜기 (또는 휴대폰 스피커폰을 노트북 옆에)</li>
+      <li>상대가 “여보세요” → 깨알LM이 응대 시작</li>
       <li>상대가 “없어요”, “끊을게” 하면 자동 종료</li>
       <li>잘 안 들리면 폰 스피커를 노트북 마이크 쪽으로, 볼륨 최대</li>
     </ol>
@@ -100,7 +99,7 @@
 
 <footer>
   음성 → 글자는 크롬의 음성 인식, 글자 → 목소리는 브라우저 음성 합성을 써요. 상대의 말을 이해하고 대답을 만드는 건 우리가 처음부터 학습시킨 깨알LM(파라미터 579,840개)이에요.
-  휴대폰 보안 때문에 일반 앱은 통화 음성을 직접 가로챌 수 없어서, 스피커폰 소리로 주고받는 방식이에요.
+  휴대폰 보안 때문에 일반 앱은 통화 음성을 직접 다룰 수 없어서, 통화 소리를 노트북('휴대폰과 연결' 또는 스피커폰)으로 받아 주고받는 방식이에요.
 </footer>
 </main>
 
@@ -427,11 +426,12 @@ async function pollWatch() {
     const j = await r.json();
     if (watcher !== true) { watcher = true; }
     $("watch").textContent = j.call ? "통화 감지기: 📞 통화 중" : "통화 감지기: 연결됨 · 전화를 기다리는 중";
+    if (!active) { setState("idle"); if ($("auto").checked) $("stxt").textContent = "자동 대기 중… (전화를 기다려요)"; }
     if (j.call && !inCall) { inCall = true; if ($("auto").checked && !active) { stopWait(); startCall(); } }
     if (!j.call && inCall) { inCall = false; if (active) endCall(); }
   } catch (e) {
     if (watcher !== false) { watcher = false; }
-    $("watch").textContent = "통화 감지기: 꺼짐 · '여보세요'가 들리면 시작해요";
+    $("watch").textContent = "자동 대기 방식: '여보세요' 같은 인사가 들리면 시작해요";
     if ($("auto").checked && !active) waitLoop();
   }
 }
