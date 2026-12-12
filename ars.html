@@ -34,6 +34,7 @@
   .ai .who { color: #F0A07D; }
   .tag { display:inline-block; font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 999px; background:#EDE7DA; color: var(--ink); margin-left: 6px; }
   .tag.급함 { background: #C23B2B; color:#fff; }
+  .tag.되묻기 { background: #F2C14E; color: #1A1D24; }
   .scores { align-self:flex-end; font-size: 12px; color: var(--soft); margin-top: -4px; font-variant-numeric: tabular-nums; }
   .hint { color: var(--soft); font-size: 14px; text-align:center; margin: auto 0; line-height:1.7; }
   form { display:flex; gap: 8px; }
@@ -92,7 +93,8 @@
       <li>'휴대폰과 연결'로 통화가 노트북에 오게 하고, 휴대폰 '자동으로 받기' 켜기 (또는 휴대폰 스피커폰을 노트북 옆에)</li>
       <li>상대가 “여보세요” → 깨알LM이 응대 시작</li>
       <li>상대가 “없어요”, “끊을게” 하면 자동 종료</li>
-      <li>잘 안 들리면 폰 스피커를 노트북 마이크 쪽으로, 볼륨 최대</li>
+      <li>깨알LM이 헷갈리면(확신도 1 미만) 엉뚱한 대답 대신 한 번 되물어요. 두 번째도 애매하면 들은 그대로 메모해요</li>
+      <li>잘 안 들리면 폰 스피커를 노트북 마이크 쪽으로, 볼륨 70~80%</li>
     </ol>
   </div>
 </aside>
@@ -349,9 +351,15 @@ function bubble(kind, text, tag) {
   $("log").appendChild(d); $("log").scrollTop = 1e9;
 }
 
+// 확신도: 1등 용건과 2등 용건의 점수 차이 (대답 14글자 전체 로그확률 차이). 작으면 둘 사이에서 헷갈린다는 뜻
+const UNSURE = 1.0;
+const margin = () => (lastScores.length > 1 ? (lastScores[0][1] - lastScores[1][1]) * 14 : 99);
+const REASK = ["죄송해요, 잘 못 들었어요. 한 번만 다시 말씀해 주시겠어요?", "제가 잘 못 알아들었어요. 조금 천천히 다시 말씀해 주세요."];
+let unclear = 0, lastConf = 0;
 function scoreLine() {
   const d = document.createElement("div"); d.className = "scores";
-  d.textContent = "깨알LM 판단 · " + lastScores.slice(0, 3).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(" · ");
+  d.textContent = "깨알LM 판단 · " + lastScores.slice(0, 3).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(" · ")
+    + ` · 확신도 ${margin().toFixed(1)}` + (lastConf > 0 ? ` · 음성 인식 ${Math.round(lastConf * 100)}%` : "");
   $("log").appendChild(d); $("log").scrollTop = 1e9;
 }
 
@@ -372,16 +380,25 @@ function speak(text) {
 let active = false, rec = null, t0 = 0, tick = null, silent = 0, log = [], busy = false;
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-async function reply(callerText, fromVoice) {
+async function reply(callerText, fromVoice, conf = 0) {
   if (busy) return; busy = true;
   stopListen();
   bubble("caller", callerText);
   setState("think");
   await new Promise((r) => setTimeout(r, 30));
-  const raw = think(callerText);
-  const intent = intentOf(raw);
-  const said = personal(sayFor(intent, raw));
-  if (intent !== "다시") lastSaid = said;
+  let raw = think(callerText);
+  let intent = intentOf(raw), said;
+  lastConf = fromVoice ? conf : 0;
+  // 깨알LM이 헷갈리거나(확신도 낮음) 음성 인식이 자신 없으면, 엉뚱한 대답 대신 한 번 되묻는다
+  const unsure = margin() < UNSURE || (fromVoice && conf > 0 && conf < 0.3);
+  if (unsure && unclear < 1) {
+    unclear++; intent = "되묻기"; said = REASK[Math.floor(Math.random() * REASK.length)];
+  } else {
+    if (unsure) { intent = "메모"; raw = INTENTS["메모"]; }   // 두 번째도 애매하면: 들은 그대로 메모로 남긴다
+    unclear = 0;
+    said = personal(sayFor(intent, raw));
+    if (intent !== "다시") lastSaid = said;
+  }
   log.push({ time: new Date(), caller: callerText, intent, ai: said });
   bubble("ai", said, intent);
   scoreLine();
@@ -400,8 +417,12 @@ function listen() {
   rec.onresult = (e) => {
     const last = e.results[e.results.length - 1];
     if (!last.isFinal) { $("stxt").textContent = "듣는 중… “" + last[0].transcript + "”"; return; }
-    const alts = Array.from(last).map((a) => a.transcript.trim()).filter(Boolean);
-    if (alts.length) { heard = true; silent = 0; reply(pickHeard(alts), true); }
+    const cand = Array.from(last).map((a) => ({ t: a.transcript.trim(), c: a.confidence || 0 })).filter((a) => a.t);
+    if (cand.length) {
+      heard = true; silent = 0;
+      const pick = pickHeard(cand.map((a) => a.t));
+      reply(pick, true, cand.find((a) => a.t === pick).c);
+    }
   };
   rec.onerror = (e) => { if (e.error === "not-allowed") { bubble("ai", "마이크 권한이 꺼져 있어요. 주소창 왼쪽 자물쇠에서 마이크를 허용해 주세요."); endCall(); } };
   rec.onend = async () => {
@@ -457,7 +478,7 @@ $("auto").addEventListener("change", () => { if ($("auto").checked) { pollWatch(
 
 async function startCall() {
   stopWait();
-  active = true; log = []; silent = 0; t0 = Date.now();
+  active = true; log = []; silent = 0; unclear = 0; t0 = Date.now();
   $("go").textContent = "⏹ 통화 끝내기"; $("go").classList.add("on");
   $("log").innerHTML = ""; $("sum").innerHTML = '<span class="empty">통화 중…</span>';
   tick = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $("timer").textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; }, 500);
@@ -483,7 +504,7 @@ function endCall() {
 
 function summaryText() {
   const sec = Math.floor((Date.now() - t0) / 1000);
-  const msgs = log.filter((x) => x.caller !== "(전화 연결)" && !["인사", "끝", "AI", "다시", "긍정"].includes(x.intent));
+  const msgs = log.filter((x) => x.caller !== "(전화 연결)" && !["인사", "끝", "AI", "다시", "긍정", "되묻기"].includes(x.intent));
   const urgent = msgs.some((x) => x.intent === "급함");
   const when = new Date(t0).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   let s = `📞 ${when} 걸려 온 전화 (${Math.floor(sec / 60)}분 ${sec % 60}초)${urgent ? "\n⚠️ 급한 용건 있음" : ""}\n`;
